@@ -9,7 +9,24 @@ builder.Services.AddSingleton<IDriver>(_ => GraphDatabase.Driver(
     AuthTokens.Basic(neo4j["User"] ?? "neo4j", neo4j["Password"] ?? "trailgraph123")
 ));
 
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddSession(options =>
+{
+    options.Cookie.Name = "TrailGraph.Session";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.IdleTimeout = TimeSpan.FromHours(8);
+});
+
 var app = builder.Build();
+
+if (args is ["--set-password", var username])
+{
+    Environment.ExitCode = await UserAccounts.SetPasswordAsync(app.Services.GetRequiredService<IDriver>(), username);
+    await app.DisposeAsync();
+    return;
+}
 
 app.Use(async (ctx, next) =>
 {
@@ -19,13 +36,16 @@ app.Use(async (ctx, next) =>
     }
     catch (Exception ex)
     {
+        app.Logger.LogError(ex, "Greška pri obradi zahteva {Path}", ctx.Request.Path);
+        if (ctx.Response.HasStarted) throw;
         ctx.Response.StatusCode = 500;
-        await ctx.Response.WriteAsJsonAsync(new { error = ex.Message });
+        await ctx.Response.WriteAsJsonAsync(new { error = "Greška na serveru. Pokušaj ponovo." });
     }
 });
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseSession();
 
 await EnsureNeo4jReadyAsync(app.Services.GetRequiredService<IDriver>());
 
@@ -38,8 +58,9 @@ app.MapGet("/api/health", async (IDriver db) =>
 });
 
 app.MapPointsEndpoints();
-// app.MapTrailsEndpoints();
-// app.MapRoutesEndpoints();
+app.MapTrailsEndpoints();
+app.MapUserAccounts();
+app.MapRoutesEndpoints();
 
 app.Run();
 
@@ -52,6 +73,7 @@ static async Task EnsureNeo4jReadyAsync(IDriver driver)
         "CREATE CONSTRAINT point_id_unique IF NOT EXISTS FOR (p:Point) REQUIRE p.id IS UNIQUE",
         "CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE",
         "CREATE CONSTRAINT user_username_unique IF NOT EXISTS FOR (u:User) REQUIRE u.username IS UNIQUE",
+        "CREATE CONSTRAINT user_username_key_unique IF NOT EXISTS FOR (u:User) REQUIRE u.usernameKey IS UNIQUE",
         "CREATE CONSTRAINT route_id_unique IF NOT EXISTS FOR (r:Route) REQUIRE r.id IS UNIQUE",
         "CREATE INDEX point_name_idx IF NOT EXISTS FOR (p:Point) ON (p.name)",
         "CREATE INDEX point_mountain_idx IF NOT EXISTS FOR (p:Point) ON (p.mountain)",

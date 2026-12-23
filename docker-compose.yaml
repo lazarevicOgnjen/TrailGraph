@@ -33,7 +33,7 @@ services:
     restart: "no"
 
   backend:
-    build: ./backend
+    build: ./Backend
     container_name: trailgraph-backend
     ports:
       - "5000:5000"
@@ -43,7 +43,7 @@ services:
       - Neo4j__User=neo4j
       - Neo4j__Password=trailgraph123
     volumes:
-      - ./backend/wwwroot:/app/wwwroot
+      - ./Backend/wwwroot:/app/wwwroot
     depends_on:
       neo4j-seed:
         condition: service_completed_successfully
