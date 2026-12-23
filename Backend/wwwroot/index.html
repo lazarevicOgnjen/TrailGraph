@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TrailGraph — Planinarski planer i mreža staza</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- GORNJA TRAKA -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">▲</span>
+      <div>
+        <h1>TrailGraph</h1>
+        <span class="brand-sub">mreža planinarskih staza</span>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <select id="mountain-select" class="input select-mountain" title="Filter po planini">
+        <option value="">Sve planine</option>
+      </select>
+
+      <div class="search-box">
+        <input
+          type="text"
+          id="search-input"
+          class="input"
+          placeholder="Pretraži vrh, dom, izvor..."
+          autocomplete="off"
+        />
+        <div id="search-results" class="search-results hidden"></div>
+      </div>
+
+      <button id="btn-nearest-mode" class="btn btn-outline" title="Klikni bilo gde na mapu da pronađeš najbližu tačku">
+        Najbliža tačka
+      </button>
+    </div>
+
+    <div id="user-area" class="user-area">
+      <span id="current-user-badge" class="user-badge hidden"></span>
+      <button id="btn-open-auth" class="btn btn-primary">Prijava</button>
+      <button id="btn-logout" class="btn btn-ghost hidden">Odjava</button>
+    </div>
+  </header>
+
+  <!-- GLAVNI RADNI PROSTOR -->
+  <main class="workspace">
+    <!-- LEVI BOČNI PANEL -->
+    <aside class="sidebar">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="planner" role="tab">Planer</button>
+        <button class="tab" data-tab="routes" role="tab">Rute</button>
+        <button class="tab" data-tab="network" role="tab">Mreža i odroni</button>
+      </nav>
+
+      <!-- TAB 1: PLANER (GDS DIJKSTRA + KRUŽNE TURE) -->
+      <section id="tab-planner" class="tab-panel active">
+        <div class="segmented" id="plan-mode-switch">
+          <button type="button" class="seg-btn active" data-mode="path">Putanja (A → B)</button>
+          <button type="button" class="seg-btn" data-mode="circular">Kružna tura</button>
+        </div>
+
+        <form id="planner-form" class="card form-stack">
+          <div class="field">
+            <label for="plan-from">Početna tačka</label>
+            <select id="plan-from" class="input" required></select>
+          </div>
+
+          <div id="plan-waypoints-wrap" class="field">
+            <div class="field-header">
+              <label>Usputne tačke (opciono)</label>
+              <button type="button" id="btn-add-waypoint" class="btn-link">+ Dodaj tačku</button>
+            </div>
+            <div id="plan-waypoints-list" class="waypoints-list"></div>
+          </div>
+
+          <div class="field">
+            <label for="plan-to" id="plan-to-label">Ciljna tačka</label>
+            <select id="plan-to" class="input"></select>
+            <small id="plan-to-hint" class="hint hidden">
+              Ostavi prazno za automatsku najpovoljniju kružnu turu iz početne tačke.
+            </small>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="plan-criteria">Kriterijum</label>
+              <select id="plan-criteria" class="input">
+                <option value="FASTEST">Najbrža (vreme)</option>
+                <option value="SHORTEST">Najkraća (km)</option>
+                <option value="EASIEST">Najlakša (težina)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="plan-max-diff">Maks. težina</label>
+              <select id="plan-max-diff" class="input">
+                <option value="">Bez ograničenja</option>
+                <option value="1">1 — Veoma lako</option>
+                <option value="2">2 — Lako</option>
+                <option value="3">3 — Srednje</option>
+                <option value="4">4 — Teško</option>
+                <option value="5">5 — Ekstremno</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="actions-row">
+            <button type="submit" class="btn btn-primary flex-1">Izračunaj rutu</button>
+            <button type="button" id="btn-plan-clear" class="btn btn-outline">Očisti</button>
+          </div>
+        </form>
+
+        <!-- REZULTAT PLANIRANJA -->
+        <div id="plan-result" class="card result-card hidden">
+          <div class="result-header">
+            <h3>Pronađena putanja</h3>
+            <span id="plan-result-badge" class="badge badge-accent"></span>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat">
+              <span class="stat-label">Dužina</span>
+              <strong id="res-distance">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Trajanje</span>
+              <strong id="res-duration">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Uspon</span>
+              <strong id="res-elevation">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Maks. težina</span>
+              <strong id="res-difficulty">—</strong>
+            </div>
+          </div>
+
+          <ol id="res-points-list" class="path-steps"></ol>
+
+          <button type="button" id="btn-open-publish" class="btn btn-accent full-width">
+            Objavi kao rutu
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 2: RUTE, PREPORUKE I OCENE -->
+      <section id="tab-routes" class="tab-panel">
+        <div class="toolbar">
+          <select id="routes-sort" class="input">
+            <option value="newest">Najnovije</option>
+            <option value="rating">Najbolje ocenjene</option>
+          </select>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="routes-only-mine" />
+            Moje rute
+          </label>
+        </div>
+
+        <div class="section-block">
+          <h3 class="section-title">Preporučene prohodne rute</h3>
+          <div id="recommendations-list" class="cards-list"></div>
+        </div>
+
+        <div class="section-block">
+          <h3 class="section-title">Sve objavljene rute</h3>
+          <div id="routes-list" class="cards-list"></div>
+        </div>
+
+        <!-- DETALJI IZABRANE RUTE -->
+        <div id="route-detail" class="card detail-card hidden">
+          <div class="detail-top">
+            <button type="button" id="btn-close-route-detail" class="btn-link">← Nazad na listu</button>
+            <div id="route-owner-actions" class="owner-actions hidden">
+              <button type="button" id="btn-edit-route" class="btn btn-sm btn-outline">Izmeni</button>
+              <button type="button" id="btn-delete-route" class="btn btn-sm btn-danger">Obriši</button>
+            </div>
+          </div>
+
+          <h3 id="rd-name"></h3>
+          <p id="rd-meta" class="muted"></p>
+          <div id="rd-closed-warning" class="alert alert-danger hidden">
+            ⚠ Jedna ili više staza na ovoj ruti je trenutno zatvorena zbog odrona!
+          </div>
+          <p id="rd-description" class="detail-desc"></p>
+
+          <div class="stats-grid">
+            <div class="stat">
+              <span class="stat-label">Dužina</span>
+              <strong id="rd-distance">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Trajanje</span>
+              <strong id="rd-duration">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Uspon</span>
+              <strong id="rd-elevation">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Ocena</span>
+              <strong id="rd-rating">—</strong>
+            </div>
+          </div>
+
+          <h4 class="sub-title">Tačke na ruti</h4>
+          <ol id="rd-points" class="path-steps"></ol>
+
+          <h4 class="sub-title">Ocene planinara</h4>
+          <form id="rate-form" class="form-stack rate-box">
+            <div class="field-row">
+              <div class="field">
+                <label for="rate-score">Ocena (1–5)</label>
+                <select id="rate-score" class="input" required>
+                  <option value="5">★★★★★ (5)</option>
+                  <option value="4">★★★★☆ (4)</option>
+                  <option value="3">★★★☆☆ (3)</option>
+                  <option value="2">★★☆☆☆ (2)</option>
+                  <option value="1">★☆☆☆☆ (1)</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="rate-comment">Komentar</label>
+              <textarea id="rate-comment" class="input" rows="2" placeholder="Utisak sa staze..."></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Sačuvaj ocenu</button>
+          </form>
+
+          <div id="rd-ratings-list" class="ratings-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: UREĐIVANJE MREŽE (TAČKE, STAZE, ODRONI) -->
+      <section id="tab-network" class="tab-panel">
+        <div class="segmented" id="network-mode-switch">
+          <button type="button" class="seg-btn active" data-sub="points">Tačke</button>
+          <button type="button" class="seg-btn" data-sub="trails">Staze</button>
+          <button type="button" class="seg-btn" data-sub="landslides">Odroni</button>
+        </div>
+
+        <!-- POD-PANEL: TAČKE -->
+        <div id="sub-points" class="sub-panel active">
+          <button type="button" id="btn-pick-point-loc" class="btn btn-outline full-width mb-sm">
+            Izaberi koordinate klikom na mapu
+          </button>
+
+          <form id="point-form" class="card form-stack">
+            <input type="hidden" id="pt-id" />
+            <h3 id="point-form-title">Nova tačka</h3>
+
+            <div class="field">
+              <label for="pt-name">Naziv tačke</label>
+              <input type="text" id="pt-name" class="input" placeholder="npr. Izvor Studenac" required />
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="pt-type">Tip</label>
+                <select id="pt-type" class="input" required>
+                  <option value="SUMMIT">Vrh (SUMMIT)</option>
+                  <option value="HUT">Dom (HUT)</option>
+                  <option value="SPRING">Izvor (SPRING)</option>
+                  <option value="JUNCTION">Raskrsnica (JUNCTION)</option>
+                  <option value="SADDLE">Prevoj (SADDLE)</option>
+                  <option value="OTHER">Ostalo (OTHER)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pt-elevation">Nadm. visina (m)</label>
+                <input type="number" id="pt-elevation" class="input" value="1000" required />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="pt-mountain">Planina</label>
+              <input type="text" id="pt-mountain" class="input" placeholder="npr. Stara planina" required />
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="pt-lat">Geogr. širina (lat)</label>
+                <input type="number" step="any" id="pt-lat" class="input" required />
+              </div>
+              <div class="field">
+                <label for="pt-lon">Geogr. dužina (lon)</label>
+                <input type="number" step="any" id="pt-lon" class="input" required />
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button type="submit" class="btn btn-primary flex-1">Sačuvaj tačku</button>
+              <button type="button" id="btn-pt-delete" class="btn btn-danger hidden">Obriši</button>
+              <button type="button" id="btn-pt-reset" class="btn btn-outline">Novo</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- POD-PANEL: STAZE -->
+        <div id="sub-trails" class="sub-panel">
+          <form id="trail-form" class="card form-stack">
+            <input type="hidden" id="tr-id" />
+            <h3 id="trail-form-title">Nova staza</h3>
+
+            <div class="field">
+              <label for="tr-from">Od tačke</label>
+              <select id="tr-from" class="input" required></select>
+            </div>
+
+            <div class="field">
+              <label for="tr-to">Do tačke</label>
+              <select id="tr-to" class="input" required></select>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="tr-distance">Dužina km (opciono)</label>
+                <input type="number" step="0.01" min="0.01" id="tr-distance" class="input" placeholder="Auto" />
+              </div>
+              <div class="field">
+                <label for="tr-duration">Minuta (opciono)</label>
+                <input type="number" min="1" id="tr-duration" class="input" placeholder="Auto" />
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="tr-difficulty">Težina (1–5)</label>
+                <select id="tr-difficulty" class="input" required>
+                  <option value="1">1 — Veoma lako</option>
+                  <option value="2">2 — Lako</option>
+                  <option value="3" selected>3 — Srednje</option>
+                  <option value="4">4 — Teško</option>
+                  <option value="5">5 — Ekstremno</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tr-status">Status</label>
+                <select id="tr-status" class="input" required>
+                  <option value="OPEN">Otvorena (OPEN)</option>
+                  <option value="CLOSED">Zatvorena (CLOSED)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button type="submit" class="btn btn-primary flex-1">Sačuvaj stazu</button>
+              <button type="button" id="btn-tr-delete" class="btn btn-danger hidden">Obriši</button>
+              <button type="button" id="btn-tr-reset" class="btn btn-outline">Novo</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- POD-PANEL: ODRONI (ZATVORENE STAZE) -->
+        <div id="sub-landslides" class="sub-panel">
+          <div class="card">
+            <h3>Aktivni odroni i zatvorene staze</h3>
+            <p class="muted">
+              Klikni na bilo koju stazu na mapi da je odmah zatvoriš ili ponovo otvoriš.
+            </p>
+            <div id="closed-trails-list" class="cards-list mt-sm"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- MAPA -->
+    <section class="map-container">
+      <div id="map"></div>
+
+      <div id="map-mode-banner" class="map-banner hidden">
+        <span id="map-mode-text"></span>
+        <button type="button" id="btn-cancel-map-mode" class="btn btn-sm btn-ghost">Otkaži</button>
+      </div>
+
+      <details class="map-legend" open>
+        <summary class="legend-title">Legenda</summary>
+        <div class="legend-item"><span class="dot dot-summit"></span> Vrh</div>
+        <div class="legend-item"><span class="dot dot-hut"></span> Dom</div>
+        <div class="legend-item"><span class="dot dot-spring"></span> Izvor</div>
+        <div class="legend-item"><span class="dot dot-junction"></span> Raskrsnica / Prevoj</div>
+        <div class="legend-item"><span class="line line-open"></span> Prohodna staza</div>
+        <div class="legend-item"><span class="line line-closed"></span> Odron (zatvoreno)</div>
+        <div class="legend-item"><span class="line line-active"></span> Izabrana putanja</div>
+      </details>
+    </section>
+  </main>
+
+  <!-- MODAL: PRIJAVA / REGISTRACIJA -->
+  <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="auth-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Korisnički nalog</h2>
+        <button type="button" class="btn-icon" data-close-modal="auth-modal">✕</button>
+      </div>
+
+      <div class="segmented" id="auth-mode-switch">
+        <button type="button" class="seg-btn active" data-auth="login">Prijava</button>
+        <button type="button" class="seg-btn" data-auth="register">Registracija</button>
+      </div>
+
+      <form id="login-form" class="form-stack mt-sm">
+        <div class="field">
+          <label for="login-user-select">Brzi izbor postojećeg korisnika</label>
+          <select id="login-user-select" class="input">
+            <option value="">— Izaberi ili unesi ručno —</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="login-username">Korisničko ime</label>
+          <input type="text" id="login-username" autocomplete="username" class="input" placeholder="npr. marko" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Lozinka</label>
+          <input type="password" id="login-password" class="input" autocomplete="current-password" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn btn-primary full-width">Prijavi se</button>
+      </form>
+
+      <form id="register-form" class="form-stack mt-sm hidden">
+        <div class="field">
+          <label for="reg-username">Korisničko ime (min. 3 karaktera)</label>
+          <input type="text" id="reg-username" class="input" autocomplete="username" minlength="3" maxlength="60" required />
+        </div>
+        <div class="field">
+          <label for="reg-displayname">Ime za prikaz</label>
+          <input type="text" id="reg-displayname" class="input" placeholder="npr. Marko Petrović" />
+        </div>
+        <div class="field">
+          <label for="reg-password">Lozinka (najmanje 8 znakova)</label>
+          <input type="password" id="reg-password" class="input" autocomplete="new-password" minlength="8" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn btn-primary full-width">Kreiraj nalog</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: OBJAVA RUTE -->
+  <div id="publish-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="publish-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Objavi planiranu rutu</h2>
+        <button type="button" class="btn-icon" data-close-modal="publish-modal">✕</button>
+      </div>
+
+      <form id="publish-form" class="form-stack mt-sm">
+        <div class="field">
+          <label for="pub-name">Naziv rute</label>
+          <input type="text" id="pub-name" class="input" placeholder="npr. Zimski uspon na Midžor" required />
+        </div>
+        <div class="field">
+          <label for="pub-description">Opis rute</label>
+          <textarea id="pub-description" class="input" rows="3" placeholder="Preporuka opreme, izvori vode, vidikovci..."></textarea>
+        </div>
+        <div class="actions-row">
+          <button type="submit" class="btn btn-accent flex-1">Objavi</button>
+          <button type="button" class="btn btn-outline" data-close-modal="publish-modal">Otkaži</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST OBAVEŠTENJA -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="js/api.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/planner.js"></script>
+  <script src="js/routes.js"></script>
+</body>
+</html>
