@@ -2,6 +2,8 @@
   let planMode = "path"; // "path" | "circular"
 
   let planVersion = 0;
+  let autoRecalculate = false;
+  let previous = null;
   const modeBtns = document.querySelectorAll("#plan-mode-switch .seg-btn");
   const form = document.getElementById("planner-form");
   const fromSelect = document.getElementById("plan-from");
@@ -14,6 +16,9 @@
   const criteriaSelect = document.getElementById("plan-criteria");
   const maxDiffSelect = document.getElementById("plan-max-diff");
   const btnClear = document.getElementById("btn-plan-clear");
+  const btnCalculate = form.querySelector('button[type="submit"]');
+  const planStatus = document.getElementById("plan-status");
+  const easyHint = document.getElementById("plan-easy-hint");
 
   const resultCard = document.getElementById("plan-result");
   const resultBadge = document.getElementById("plan-result-badge");
@@ -115,12 +120,42 @@
     TG.map.highlightPath(data.points);
   }
 
-  // Zanemari i zakašnjele odgovore za raniji izbor tačaka.
-  function invalidate() {
+  function setStatus(message) {
+    planStatus.textContent = message;
+    planStatus.hidden = !message;
+  }
+
+  function comparePlan(data, limit) {
+    // Ista kružna tura može da se obiđe i u suprotnom smeru.
+    const ids = data.pointIds;
+    const same = previous && ids.length === previous.ids.length &&
+      (ids.every((id, i) => id === previous.ids[i]) ||
+       (planMode === "circular" && ids.every((id, i) => id === previous.ids[ids.length - 1 - i])));
+    let message = "";
+    if (same && previous.criteria !== data.criteria) {
+      message = "Ista ruta je optimalna i po novom kriterijumu.";
+    } else if (same && previous.limit !== limit) {
+      message = limit === null
+        ? "I bez ograničenja ova ruta ostaje optimalna."
+        : `Ruta ostaje ista. Najteža deonica ima težinu ${data.maxDifficulty}, a dozvoljeno je do ${limit}.`;
+    }
+    previous = { ids, criteria: data.criteria, limit };
+    setStatus(message);
+  }
+
+  function clearResult() {
     planVersion++;
     if (TG.state.lastPlan) TG.map.clearHighlight();
     TG.state.lastPlan = null;
     resultCard.classList.add("hidden");
+    btnCalculate.disabled = false;
+    setStatus("");
+  }
+
+  function invalidate() {
+    autoRecalculate = false;
+    previous = null;
+    clearResult();
   }
 
   function clearPlan() {
@@ -131,6 +166,7 @@
     toSelect.value = "";
     criteriaSelect.value = "FASTEST";
     maxDiffSelect.value = "";
+    easyHint.classList.add("hidden");
   }
 
   modeBtns.forEach((btn) => {
@@ -140,10 +176,17 @@
   btnAddWaypoint.addEventListener("click", () => addWaypointRow());
   btnClear.addEventListener("click", clearPlan);
 
-  form.addEventListener("change", invalidate);
+  form.addEventListener("change", (e) => {
+    if (e.target !== criteriaSelect && e.target !== maxDiffSelect) {
+      invalidate();
+      return;
+    }
+    easyHint.classList.toggle("hidden", criteriaSelect.value !== "EASIEST");
+    if (autoRecalculate) form.requestSubmit();
+  });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    invalidate();
+    clearResult();
     const version = planVersion;
     if (!fromSelect.value) {
       TG.ui.toast("Izaberi početnu tačku.", "warning");
@@ -156,6 +199,9 @@
 
     const criteria = criteriaSelect.value;
     const maxDifficulty = maxDiffSelect.value ? Number(maxDiffSelect.value) : null;
+    autoRecalculate = true;
+    btnCalculate.disabled = true;
+    setStatus("Računam rutu…");
 
     try {
       let data;
@@ -171,9 +217,16 @@
           maxDifficulty
         });
       }
-      if (version === planVersion) renderPlanResult(data);
+      if (version !== planVersion) return;
+      comparePlan(data, maxDifficulty);
+      renderPlanResult(data);
     } catch (err) {
-      if (version === planVersion) TG.ui.toast(err.message, "error", 4800);
+      if (version !== planVersion) return;
+      setStatus(err.status === 422 && maxDifficulty !== null
+        ? `Nema rute uz maksimalnu težinu ${maxDifficulty}. Pokušaj sa višom granicom ili promeni tačke.`
+        : err.message);
+    } finally {
+      if (version === planVersion) btnCalculate.disabled = false;
     }
   });
 

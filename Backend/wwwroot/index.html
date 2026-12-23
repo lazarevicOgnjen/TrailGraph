@@ -102,7 +102,7 @@
 
             <div class="field">
               <label for="plan-max-diff">Maks. težina</label>
-              <select id="plan-max-diff" class="input">
+              <select id="plan-max-diff" aria-describedby="plan-help" class="input">
                 <option value="">Bez ograničenja</option>
                 <option value="1">1 — Veoma lako</option>
                 <option value="2">2 — Lako</option>
@@ -113,10 +113,14 @@
             </div>
           </div>
 
+          <small class="hint" id="plan-help">Maks. težina ograničava svaku deonicu. Izbor 3 dozvoljava i staze težine 1 i 2.</small>
+          <small class="hint hidden" id="plan-easy-hint">Najlakša ruta uzima u obzir i težinu i trajanje svake deonice.</small>
+
           <div class="actions-row">
             <button type="submit" class="btn btn-primary flex-1">Izračunaj rutu</button>
             <button type="button" id="btn-plan-clear" class="btn btn-outline">Očisti</button>
           </div>
+          <small id="plan-status" class="hint" role="status" hidden></small>
         </form>
 
         <!-- REZULTAT PLANIRANJA -->
